@@ -74,4 +74,4 @@ Todos los servos parten de la posición de reposo en **0°** y se limita su reco
 Proyecto desarrollado en la **Universidad Privada del Norte (UPN)**. Incluye informe de investigación en formato APA 7 y análisis de arquitectura, energía y costos: [`docs/`](docs/).
 
 ## 👤 Autor
-**Dany Alessandro Baca Llanos** · [GitHub](https://github.com/Draxxs12) · [LinkedIn](https://linkedin.com/in/[tu-usuario])
+**Dany Alessandro Baca Llanos** · [GitHub](https://github.com/Draxxs12) · [LinkedIn](www.linkedin.com/in/dany-baca-llanos-6a9b47298)
