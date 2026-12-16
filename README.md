@@ -1,1 +1,77 @@
-# spider-quadruped-robot
+# 🕷️ Robot cuadrúpedo tipo araña (8 DOF)
+
+Robot cuadrúpedo de 8 servomotores controlado con Arduino. Camina con una marcha de **trote diagonal** y tiene dos modos de operación: control manual por Bluetooth y modo autónomo con evasión de obstáculos.
+
+## ✨ Características
+- 🦿 8 grados de libertad con servos SG90
+- 🚶 Marcha de trote diagonal
+- 📱 Modo manual por Bluetooth (HC-05)
+- 🧭 Modo autónomo con evasión de obstáculos (VL53L0X)
+- 🔋 Alimentación independiente para servos y lógica
+- 🔧 Sketch de calibración incluido
+
+## 🔩 Hardware
+| Componente | Función |
+|---|---|
+| Arduino UNO Rev3 | Controlador principal |
+| PCA9685 (I²C, 0x40) | Driver de servos de 16 canales |
+| 8 × SG90 | Actuadores |
+| VL53L0X (I²C, 0x29) | Sensor de distancia láser |
+| HC-05 | Módulo Bluetooth |
+| 2 × 18650 + LM2596 | Alimentación, regulada a 5 V |
+
+## 🔌 Conexiones
+![Diagrama de conexiones](docs/img/diagrama-conexiones.png)
+
+| Módulo | Pin | Conexión |
+|---|---|---|
+| PCA9685 | SDA / SCL | A4 / A5 |
+| VL53L0X | SDA / SCL | A4 / A5 |
+| HC-05 | TXD → D10, RXD ← D11 | SoftwareSerial |
+| Servos | Señal | Canales 0–7 del PCA9685 |
+| Alimentación | 2×18650 → LM2596 → 5 V | GND común |
+
+> El HC-05 trabaja a 3.3 V en su pin RX: usa un divisor de tensión entre D11 y RXD.
+
+## 💻 Software
+### Librerías
+- `Wire`
+- `Adafruit PWM Servo Driver` (PCA9685)
+- `Adafruit VL53L0X`
+- `SoftwareSerial`
+
+### Carga del firmware
+1. Abre `[carpeta/firmware.ino]` en el Arduino IDE.
+2. Instala las librerías desde el *Library Manager*.
+3. Selecciona **Arduino UNO** y tu puerto.
+4. Carga primero el sketch de **calibración** (`[calibracion.ino]`) con el robot en el aire.
+5. Carga el firmware principal.
+
+### Calibración
+Todos los servos parten de la posición de reposo en **0°** y se limita su recorrido seguro a **50°** para evitar forzar la estructura. Calibra los 8 canales antes de la primera marcha.
+
+## 🎮 Modos de operación
+| Modo | Descripción |
+|---|---|
+| **Manual** | Se controla por Bluetooth con comandos de texto desde una app serial |
+| **Autónomo** | Camina y esquiva obstáculos usando el sensor VL53L0X |
+
+<!-- Tabla de comandos reales -->
+| Comando | Acción |
+|---|---|
+| `[W]` | [Avanzar] |
+| `[...]` | [...] |
+
+## ✅ Estado del proyecto
+<!-- Marca solo lo que ya probaste y funciona -->
+- [ ] Marcha de trote diagonal
+- [ ] Calibración de los 8 servos
+- [ ] Control manual por Bluetooth
+- [ ] Detección de distancia con VL53L0X
+- [ ] Modo autónomo con evasión de obstáculos
+
+## 📚 Documentación académica
+Proyecto desarrollado en la **Universidad Privada del Norte (UPN)**. Incluye informe de investigación en formato APA 7 y análisis de arquitectura, energía y costos: [`docs/`](docs/).
+
+## 👤 Autor
+**Dany Alessandro Baca Llanos** · [GitHub](https://github.com/Draxxs12) · [LinkedIn](https://linkedin.com/in/[tu-usuario])
