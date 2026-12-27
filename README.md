@@ -21,7 +21,7 @@ Robot cuadrúpedo de 8 servomotores controlado con Arduino. Camina con una march
 | 2 × 18650 + LM2596 | Alimentación, regulada a 5 V |
 
 ## 🔌 Conexiones
-![Diagrama de conexiones](docs/img/diagrama-conexiones.png)
+![Diagrama de conexiones](docs/diagrama-conexiones.png)
 
 | Módulo | Pin | Conexión |
 |---|---|---|
@@ -37,18 +37,24 @@ Robot cuadrúpedo de 8 servomotores controlado con Arduino. Camina con una march
 ### Librerías
 - `Wire`
 - `Adafruit PWM Servo Driver` (PCA9685)
-- `Adafruit VL53L0X`
+- `VL53L0X` de Pololu
 - `SoftwareSerial`
 
 ### Carga del firmware
-1. Abre `[carpeta/firmware.ino]` en el Arduino IDE.
+1. Abre `firmware/robot_araña.ino` en el Arduino IDE (acepta crear la carpeta del mismo nombre).
 2. Instala las librerías desde el *Library Manager*.
 3. Selecciona **Arduino UNO** y tu puerto.
-4. Carga primero el sketch de **calibración** (`[calibracion.ino]`) con el robot en el aire.
+4. Carga primero el sketch de **calibración** (`firmware/calibracion/calibracion.ino`) con el robot en el aire.
 5. Carga el firmware principal.
 
 ### Calibración
-Todos los servos parten de la posición de reposo en **0°** y se limita su recorrido seguro a **50°** para evitar forzar la estructura. Calibra los 8 canales antes de la primera marcha.
+Los ángulos son grados reales desde la posición de reposo (1221 µs), hacia los dos lados: 18° la cadera al caminar y 25° la rodilla al levantar la pata. Calibra los 8 canales antes de la primera marcha:
+
+1. Carga `calibracion.ino` y abre el monitor serie a 9600 baudios con "Nueva línea".
+2. Escribe el canal, por ejemplo `3`, y luego `+20`. El pie de una cadera (canales 0 a 3) debe ir hacia adelante y el de una rodilla (4 a 7) hacia arriba. Si va al revés, escribe `i`.
+3. Prueba también `-20` en las cuatro caderas: al caminar van 18° hacia los dos lados del reposo y no deben chocar con nada.
+4. Vuelve con `+0` y corrige el reposo con `a15` o `a-15` hasta que la pata quede como las otras.
+5. Escribe `t` y copia las cuatro tablas en `robot_araña.ino`.
 
 ## 🎮 Modos de operación
 | Modo | Descripción |
@@ -59,8 +65,10 @@ Todos los servos parten de la posición de reposo en **0°** y se limita su reco
 <!-- Tabla de comandos reales -->
 | Comando | Acción |
 |---|---|
-| `[W]` | [Avanzar] |
-| `[...]` | [...] |
+| `W` | Avanzar |
+| `A` / `D` | Girar a la izquierda / a la derecha |
+| `S` | Parar, también en mitad de la marcha, y volver al reposo. En modo autónomo pasa a manual |
+| `M` | Cambiar entre modo manual y autónomo |
 
 ## ✅ Estado del proyecto
 <!-- Marca solo lo que ya probaste y funciona -->

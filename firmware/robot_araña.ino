@@ -7,42 +7,42 @@ Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver(0x40);
 VL53L0X sensor;
 SoftwareSerial bluetooth(10, 11);
 
-#define FR_HIP    0
-#define FL_HIP    1
-#define BR_HIP    2
-#define BL_HIP    3
-#define FL_KNEE   4
-#define FR_KNEE   5
-#define BR_KNEE   6
-#define BL_KNEE   7
+// Patas
+#define FR 0   // delantera derecha
+#define FL 1   // delantera izquierda
+#define BR 2   // trasera derecha
+#define BL 3   // trasera izquierda
 
-#define SERVOMIN     150
-#define SERVOMAX     600
-#define SERVO_FREQ    30
+// Canales del PCA9685 por pata: FR, FL, BR, BL
+const uint8_t CADERA[4]  = {0, 1, 2, 3};
+const uint8_t RODILLA[4] = {5, 4, 6, 7};
 
-// Ángulos recalibrados según medición real con el sketch medidor:
-// Los 8 servos midieron 0° en la postura de reposo de la foto.
-// Máximo de movimiento seguro confirmado: 45° desde el reposo.
-// El servo físico solo acepta 0-180 (nunca negativos), así que el recorrido
-// útil queda entre 0° (reposo) y 45° (extendido), no simétrico como antes.
+// Ángulos en grados REALES, contados desde la postura de reposo:
+//   cadera  + = el pie va hacia adelante    rodilla + = el pie sube
 //
-// IMPORTANTE: el diagnóstico confirmó que FL_HIP (cadera delantera izquierda)
-// está montada al revés respecto a las otras 3 caderas: el mismo ángulo la
-// mueve en sentido contrario. Por eso NO se usa moverServo() directo para
-// las caderas en el resto del código, sino moverCadera(canal, haciaAdelante),
-// que ya se encarga de invertir el ángulo solo para FL_HIP.
-#define HIP_CENTER   0
-#define HIP_FWD     30
-#define HIP_BCK      0
-#define KNEE_DOWN    0
-#define KNEE_UP     30
+// El reposo son 1221 us: es lo que medía el sketch anterior como "0°"
+// (150 cuentas a 30 Hz). No es el tope del servo, así que cada articulación
+// puede moverse hacia los dos lados. Un SG90 gira 1 grado cada 10.3 us.
+#define REPOSO_US     1221
+#define US_POR_GRADO  10.3
+#define PULSO_MIN     600
+#define PULSO_MAX     2300
+#define SERVO_FREQ    50
 
-#define STEP_DELAY   180
-#define TURN_STEPS     2
+// 1 o -1 por pata. La cadera FL está montada al revés respecto a las otras.
+// Compruébalo con firmware/calibracion antes de la primera marcha.
+const int8_t SENTIDO_CADERA[4]  = {1, -1, 1, 1};
+const int8_t SENTIDO_RODILLA[4] = {1, 1, 1, 1};
 
-// Pequeño retardo entre pares de servos para que NUNCA se muevan
-// más de 2 servos exactamente al mismo tiempo (evita picos de corriente).
-#define PAIR_STAGGER  100
+// Corrección en us, de firmware/calibracion
+const int AJUSTE_CADERA[4]  = {0, 0, 0, 0};
+const int AJUSTE_RODILLA[4] = {0, 0, 0, 0};
+
+#define AMPLITUD       18   // grados de cadera, a cada lado del reposo
+#define ALTURA         25   // grados de rodilla al levantar la pata
+#define SUBIR_MS       80
+#define EMPUJE_MS     250   // más lento = menos corriente
+#define TURN_STEPS      2
 
 #define OBSTACLE_DIST  220
 #define DIST_TIMEOUT  9999
@@ -54,115 +54,102 @@ SoftwareSerial bluetooth(10, 11);
 // Así puedes acomodar las patas a mano antes de mandar el primer comando.
 int  modoActual = MODE_MANUAL;
 char cmdBT      = 0;
+char pendiente  = 0;   // comando que llegó mientras caminaba
 
-int anguloAPulso(int angulo) {
-  return map(angulo, 0, 180, SERVOMIN, SERVOMAX);
+float cadera[4]  = {0, 0, 0, 0};   // dónde está cada articulación, en grados
+float rodilla[4] = {0, 0, 0, 0};
+bool  parar = false;
+
+void escribir(uint8_t canal, float us) {
+  us = constrain(us, PULSO_MIN, PULSO_MAX);
+  pwm.setPWM(canal, 0, (uint16_t)(us * 4096.0 * SERVO_FREQ / 1000000.0 + 0.5));
 }
 
-void moverServo(uint8_t canal, int angulo) {
-  angulo = constrain(angulo, 0, 180);
-  pwm.setPWM(canal, 0, anguloAPulso(angulo));
+void moverPata(uint8_t p, float c, float r) {
+  cadera[p] = c;
+  rodilla[p] = r;
+  escribir(CADERA[p],  REPOSO_US + AJUSTE_CADERA[p]  + SENTIDO_CADERA[p]  * c * US_POR_GRADO);
+  escribir(RODILLA[p], REPOSO_US + AJUSTE_RODILLA[p] + SENTIDO_RODILLA[p] * r * US_POR_GRADO);
 }
 
-// FL_HIP está montada al revés respecto al resto (espejada físicamente),
-// así que un mismo ángulo la mueve en sentido contrario a las demás caderas.
-// Esta función traduce "hacia adelante / hacia atrás del robot" (que es lo
-// que en realidad nos importa) al ángulo correcto según el canal, sin tener
-// que acordarse de invertir a mano cada vez que se usa FL_HIP.
-void moverCadera(uint8_t canal, bool haciaAdelante) {
-  bool usarFwd = haciaAdelante;
-  if (canal == FL_HIP) usarFwd = !haciaAdelante;   // <-- inversión de FL_HIP
-  moverServo(canal, usarFwd ? HIP_FWD : HIP_BCK);
+// Como delay(), pero lee el Bluetooth mientras camina. La S para enseguida;
+// el último de los otros comandos se guarda para cuando termine la marcha.
+void esperar(unsigned int ms) {
+  for (unsigned int t = 0; t < ms; t += 10) {
+    while (bluetooth.available()) {
+      char c = bluetooth.read();
+      if (c == 'S' || c == 's') {
+        parar = true;
+        pendiente = 0;
+        modoActual = MODE_MANUAL;   // en modo autónomo, si no, volvería a arrancar
+      } else if (c > ' ') {         // los saltos de línea de la app no cuentan
+        pendiente = c;
+      }
+    }
+    delay(10);
+  }
 }
 
+// Un paso de trote. Las patas a y b van por el aire a su nueva posición y, al
+// mismo tiempo, c y d empujan el cuerpo desde el suelo.
+// dir: 1 = esa pata camina hacia adelante, -1 = hacia atrás
+void pasoTrote(uint8_t a, uint8_t b, uint8_t c, uint8_t d, const int8_t dir[4]) {
+  const uint8_t pata[4] = {a, b, c, d};
+  float desde[4], hasta[4];
+  for (uint8_t i = 0; i < 4; i++) {
+    desde[i] = cadera[pata[i]];
+    hasta[i] = (i < 2 ? AMPLITUD : -AMPLITUD) * dir[pata[i]];
+  }
+
+  moverPata(a, cadera[a], ALTURA);
+  moverPata(b, cadera[b], ALTURA);
+  esperar(SUBIR_MS);
+
+  const uint8_t n = EMPUJE_MS / 10;
+  for (uint8_t k = 1; k <= n; k++) {
+    for (uint8_t i = 0; i < 4; i++) {
+      moverPata(pata[i], desde[i] + (hasta[i] - desde[i]) * k / n, i < 2 ? ALTURA : 0);
+    }
+    esperar(10);
+  }
+
+  moverPata(a, cadera[a], 0);
+  moverPata(b, cadera[b], 0);
+  esperar(SUBIR_MS);
+}
+
+// Vuelve al reposo levantando las patas de dos en dos, sin arrastrarlas
 void posicionInicial() {
-  // Máximo 2 servos a la vez para no exigir demasiada corriente de golpe.
-  moverServo(FR_HIP,  HIP_CENTER);  moverServo(FL_HIP, HIP_CENTER);
-  delay(PAIR_STAGGER);
-  moverServo(BR_HIP,  HIP_CENTER);  moverServo(BL_HIP, HIP_CENTER);
-  delay(PAIR_STAGGER);
-  moverServo(FR_KNEE, KNEE_DOWN);   moverServo(FL_KNEE, KNEE_DOWN);
-  delay(PAIR_STAGGER);
-  moverServo(BR_KNEE, KNEE_DOWN);   moverServo(BL_KNEE, KNEE_DOWN);
-  delay(PAIR_STAGGER);
+  const uint8_t par[2][2] = {{FR, BL}, {FL, BR}};
+  for (uint8_t i = 0; i < 2; i++) {
+    uint8_t a = par[i][0], b = par[i][1];
+    if (cadera[a] != 0 || cadera[b] != 0) {
+      moverPata(a, cadera[a], ALTURA);  moverPata(b, cadera[b], ALTURA);
+      delay(SUBIR_MS);
+      moverPata(a, 0, ALTURA);          moverPata(b, 0, ALTURA);
+      delay(120);
+    }
+    moverPata(a, 0, 0);                 moverPata(b, 0, 0);
+    delay(SUBIR_MS);
+  }
 }
 
-void pasarParA() {
-
-  moverServo(FR_KNEE, KNEE_UP);
-  moverServo(BL_KNEE, KNEE_UP);
-  delay(STEP_DELAY);
-
-  moverCadera(FR_HIP, true);   moverCadera(BL_HIP, true);
-  delay(PAIR_STAGGER);
-  moverCadera(FL_HIP, false);  moverCadera(BR_HIP, false);
-  delay(STEP_DELAY);
-
-  moverServo(FR_KNEE, KNEE_DOWN);
-  moverServo(BL_KNEE, KNEE_DOWN);
-  delay(STEP_DELAY);
-}
-
-void pasarParB() {
-  moverServo(FL_KNEE, KNEE_UP);
-  moverServo(BR_KNEE, KNEE_UP);
-  delay(STEP_DELAY);
-
-  moverCadera(FL_HIP, true);   moverCadera(BR_HIP, true);
-  delay(PAIR_STAGGER);
-  moverCadera(FR_HIP, false);  moverCadera(BL_HIP, false);
-  delay(STEP_DELAY);
-
-  moverServo(FL_KNEE, KNEE_DOWN);
-  moverServo(BR_KNEE, KNEE_DOWN);
-  delay(STEP_DELAY);
-}
-
-void avanzar(int pasos) {
-  for (int i = 0; i < pasos; i++) {
-    pasarParA();
-    pasarParB();
+void caminar(int pasos, const int8_t dir[4]) {
+  for (int i = 0; i < pasos && !parar; i++) {
+    pasoTrote(FR, BL, FL, BR, dir);
+    if (!parar) pasoTrote(FL, BR, FR, BL, dir);
   }
   posicionInicial();
 }
 
-void girarIzquierda(int pasos) {
-  for (int i = 0; i < pasos; i++) {
-    moverServo(FR_KNEE, KNEE_UP);  moverServo(BL_KNEE, KNEE_UP);
-    delay(STEP_DELAY);
-    moverCadera(FR_HIP, false);  moverCadera(BL_HIP, true);
-    delay(STEP_DELAY);
-    moverServo(FR_KNEE, KNEE_DOWN); moverServo(BL_KNEE, KNEE_DOWN);
-    delay(STEP_DELAY);
+//                          FR  FL  BR  BL
+const int8_t ADELANTE[4]  = { 1,  1,  1,  1};
+const int8_t IZQUIERDA[4] = { 1, -1,  1, -1};   // derechas adelante, izquierdas atrás
+const int8_t DERECHA[4]   = {-1,  1, -1,  1};
 
-    moverServo(FL_KNEE, KNEE_UP);  moverServo(BR_KNEE, KNEE_UP);
-    delay(STEP_DELAY);
-    moverCadera(FL_HIP, false);  moverCadera(BR_HIP, true);
-    delay(STEP_DELAY);
-    moverServo(FL_KNEE, KNEE_DOWN); moverServo(BR_KNEE, KNEE_DOWN);
-    delay(STEP_DELAY);
-  }
-  posicionInicial();
-}
-
-void girarDerecha(int pasos) {
-  for (int i = 0; i < pasos; i++) {
-    moverServo(FR_KNEE, KNEE_UP);  moverServo(BL_KNEE, KNEE_UP);
-    delay(STEP_DELAY);
-    moverCadera(FR_HIP, true);   moverCadera(BL_HIP, false);
-    delay(STEP_DELAY);
-    moverServo(FR_KNEE, KNEE_DOWN); moverServo(BL_KNEE, KNEE_DOWN);
-    delay(STEP_DELAY);
-
-    moverServo(FL_KNEE, KNEE_UP);  moverServo(BR_KNEE, KNEE_UP);
-    delay(STEP_DELAY);
-    moverCadera(FL_HIP, true);   moverCadera(BR_HIP, false);
-    delay(STEP_DELAY);
-    moverServo(FL_KNEE, KNEE_DOWN); moverServo(BR_KNEE, KNEE_DOWN);
-    delay(STEP_DELAY);
-  }
-  posicionInicial();
-}
+void avanzar(int pasos)        { caminar(pasos, ADELANTE); }
+void girarIzquierda(int pasos) { caminar(pasos, IZQUIERDA); }
+void girarDerecha(int pasos)   { caminar(pasos, DERECHA); }
 
 uint16_t obtenerDistancia() {
   uint16_t d = sensor.readRangeSingleMillimeters();
@@ -204,9 +191,14 @@ void modoAutonomo() {
 }
 
 void procesarBluetooth() {
-  if (!bluetooth.available()) return;
-
-  cmdBT = bluetooth.read();
+  if (pendiente) {
+    cmdBT = pendiente;
+    pendiente = 0;
+  } else if (bluetooth.available()) {
+    cmdBT = bluetooth.read();
+  } else {
+    return;
+  }
 
   switch (cmdBT) {
     case 'W': case 'w':
@@ -222,6 +214,7 @@ void procesarBluetooth() {
       break;
 
     case 'S': case 's':
+      modoActual = MODE_MANUAL;
       posicionInicial();
       break;
 
@@ -269,6 +262,7 @@ void setup() {
 }
 
 void loop() {
+  parar = false;
 
   procesarBluetooth();
 
